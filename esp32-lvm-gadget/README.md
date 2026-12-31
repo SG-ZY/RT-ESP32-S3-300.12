@@ -48,15 +48,15 @@
 1. 把板子从 Mac 拔下，插到目标主机的 USB-C 口（板子由该口 5V 供电）。
 2. 车机应枚举出一个 128 MiB 的 USB 大容量存储设备。
 3. Mac 连接 Wi-Fi：
-   - SSID：`lvm-gadget`
-   - 密码：`lvmtest123`
+   - SSID：`ESP32-S3-Root`
+   - 密码：`12345678`
 4. 读取遥测（ESP32 AP 默认 IP `192.168.4.1`）：
 
 ```bash
-curl -s http://192.168.4.1/          # 汇总 JSON
+curl -s http://192.168.4.1/          # 汇总 JSON（含 root 遥测）
 curl -s http://192.168.4.1/events    # 逐条 READ/WRITE/START STOP 事件
-curl -s http://192.168.4.1/marker    # 标记扇区捕获内容（hex + ascii）
-curl -s http://192.168.4.1/reset     # 清空计数和事件
+curl -s http://192.168.4.1/out       # 当前命令状态与输出
+curl -s http://192.168.4.1/reset     # 清空计数、事件与 root 遥测
 ```
 
 如果 Mac 连上 AP 后没有外网，不影响本地访问；测完切回原 Wi-Fi 即可。
@@ -67,16 +67,20 @@ curl -s http://192.168.4.1/reset     # 清空计数和事件
 
 ```json
 {
+  "img": "B_66030",
   "reads": 12,
-  "writes": 0,
+  "writes": 2,
   "read_sector0": true,
   "read_label": true,
   "read_mda": true,
   "read_other": false,
-  "startstop": false,
-  "marker": false,
+  "startstop": true,
   "first_read_lba": 0,
-  "marker_len": 0
+  "cmd_id": 123456,
+  "out_len": 0,
+  "root": true,
+  "root_count": 1,
+  "root_ms": 4567
 }
 ```
 
@@ -84,7 +88,9 @@ curl -s http://192.168.4.1/reset     # 清空计数和事件
 - `read_label`：读过 LBA 1（`LABELONE` LVM2 label → blkid 识别）
 - `read_mda`：读过 LBA 8..20（MDA/metadata → `pvscan` 真正解析）
 - `read_other`：读过 LBA ≥ 21
-- `marker`：LBA 131072 被写入过；`GET /marker` 查看内容
+- `root`：root 成功标志——车机侧 agent 脚本启动后往 LBA 131400 写启动标记 `X` 时置 true（同时自动下发 PlaidBox 安装命令）
+- `root_count`：LBA 131400 标记被写入的次数（每次 agent 实例启动都会 +1）
+- `root_ms`：首次看到 root 标记的 millis 时间
 
 ## 判读
 
@@ -92,8 +98,8 @@ curl -s http://192.168.4.1/reset     # 清空计数和事件
 |---|---|
 | 只有枚举/READ CAPACITY，`read_sector0=false` | 车机只枚举，没扫描块设备（udev 未触发 / 端口策略 / 车机未完全唤醒） |
 | `read_label=true`，`read_mda=false` | blkid 认出 `LVM2_member`，但 `69-dm-lvm.rules` 的 root `pvscan` 没执行 |
-| `read_mda=true`，`marker=false` | `pvscan` 跑了，exploit 没到 `exec_cmd`（udev/heap 偏移不匹配，或真机 lvm 版本不对/已修复） |
-| `marker=true` | 成功；`GET /marker` 能看到 `MARKER-7f3a9` / `uid=0(root)` 等回写内容 |
+| `read_mda=true`，`root=false` | `pvscan` 跑了，exploit 没到 exec（udev/heap 偏移不匹配，或真机 lvm 版本不对/已修复） |
+| `root=true` | 成功：agent 已在车机 root shell 里运行（`root_count` 为启动次数），`/out` 可看命令回显 |
 
 ## 备注
 
